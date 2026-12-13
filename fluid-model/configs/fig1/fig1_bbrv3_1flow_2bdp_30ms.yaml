@@ -1,0 +1,11 @@
+name: fig1_bbrv3_1flow_2bdp_30ms
+send_duration: 60
+truncate_front: 2
+step: 0.01
+senders: 1
+cc_combination: [BBR3]
+link_capacity: 100
+link_latency: 15
+source_latency_range: [0.1, 0.1]
+switch_buffer: 4
+qdisc: Drop-tail

@@ -1,0 +1,25 @@
+{
+ "scenario": "Diagnostic run of Section V: BBRv3 model that also raises the upper inflight bound outside probing (configs/diagnostic), 10 flows alone, 100 Mb/s, 100-ms base RTT, 0.5-BDP drop-tail buffer, 60-s run",
+ "window_s": [
+  2,
+  60
+ ],
+ "metrics": {
+  "util": "link utilization: mean bottleneck output / capacity",
+  "J": "Jain's index of the per-flow mean delivered rates",
+  "q": "mean queueing delay [ms]",
+  "loss_overflow": "loss [%]: volume dropped by the full buffer / arriving volume",
+  "loss_phys": "the simulator's recorded loss [%] (under-counts)"
+ },
+ "runs": {
+  "diag_hi_raise_any_phase_10flows_0.5bdp": {
+   "1": {
+    "util": 0.9816270374792191,
+    "J": 0.9677178893259637,
+    "q": 35.60738329977741,
+    "loss_overflow": 0.2688805179170286,
+    "loss_phys": 0.18607476193876882
+   }
+  }
+ }
+}

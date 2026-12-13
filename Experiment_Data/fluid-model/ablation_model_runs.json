@@ -1,0 +1,27 @@
+{
+ "scenario": "Ablation of Section V: BBRv3 model with BBRv2's UP exit and phase gains (configs/ablation), 1 flow vs 1 CUBIC flow, 100 Mb/s, 100-ms base RTT, 1-BDP drop-tail buffer, 120-s runs",
+ "window_s": [
+  80,
+  120
+ ],
+ "metrics": {
+  "jain": "long-term Jain's index: Jain of each flow's mean delivered rate over the window",
+  "bbr_share": "BBR share of the delivered rates [%]"
+ },
+ "runs": {
+  "ablation_bbrv2_controller_1_cubic_1_1bdp": {
+   "1": {
+    "jain": 0.8784885418160124,
+    "bbr_share": 31.40438397620678
+   },
+   "2": {
+    "jain": 0.8888899807839501,
+    "bbr_share": 32.32242818767162
+   },
+   "3": {
+    "jain": 0.993571720751023,
+    "bbr_share": 45.978225088337716
+   }
+  }
+ }
+}

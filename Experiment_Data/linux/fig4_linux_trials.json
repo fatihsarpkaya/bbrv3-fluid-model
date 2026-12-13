@@ -1,0 +1,98 @@
+{
+ "scenario": "Linux (FABRIC): 1 BBRv3 flow vs 1 CUBIC flow, 100 Mb/s, 100-ms base RTT, drop-tail buffer of 0.5-8 BDP; 180-s runs, trials 200-202",
+ "window_s": [
+  80,
+  120
+ ],
+ "metrics": {
+  "jain": "long-term Jain's index of per-flow ACK-based throughput (ss bytes_acked)",
+  "bbr_share": "aggregate BBRv3 share of the ACKed bytes [%]"
+ },
+ "runs": {
+  "fig4_bbrv3_1_cubic_1_0.5bdp": {
+   "200": {
+    "jain": 0.6000041857078562,
+    "bbr_share": 90.82447304563497,
+    "bfifo_limit_bytes": 625000
+   },
+   "201": {
+    "jain": 0.6336515955085382,
+    "bbr_share": 88.0182296911312,
+    "bfifo_limit_bytes": 625000
+   },
+   "202": {
+    "jain": 0.6064933510392356,
+    "bbr_share": 90.2747654377925,
+    "bfifo_limit_bytes": 625000
+   }
+  },
+  "fig4_bbrv3_1_cubic_1_1bdp": {
+   "200": {
+    "jain": 0.603677236442579,
+    "bbr_share": 90.51278630951946,
+    "bfifo_limit_bytes": 1250000
+   },
+   "201": {
+    "jain": 0.5535225574178985,
+    "bbr_share": 94.90576540455133,
+    "bfifo_limit_bytes": 1250000
+   },
+   "202": {
+    "jain": 0.557572605751583,
+    "bbr_share": 94.53898289621985,
+    "bfifo_limit_bytes": 1250000
+   }
+  },
+  "fig4_bbrv3_1_cubic_1_2bdp": {
+   "200": {
+    "jain": 0.9338954688392661,
+    "bbr_share": 63.30259854688031,
+    "bfifo_limit_bytes": 2500000
+   },
+   "201": {
+    "jain": 0.8957701549697862,
+    "bbr_share": 67.05562960942443,
+    "bfifo_limit_bytes": 2500000
+   },
+   "202": {
+    "jain": 0.9521086065232043,
+    "bbr_share": 61.21386944774169,
+    "bfifo_limit_bytes": 2500000
+   }
+  },
+  "fig4_bbrv3_1_cubic_1_4bdp": {
+   "200": {
+    "jain": 0.8905900896636625,
+    "bbr_share": 32.47494432416607,
+    "bfifo_limit_bytes": 5000000
+   },
+   "201": {
+    "jain": 0.9177534778333029,
+    "bbr_share": 35.03193170022074,
+    "bfifo_limit_bytes": 5000000
+   },
+   "202": {
+    "jain": 0.8495260204024515,
+    "bbr_share": 28.956771791150963,
+    "bfifo_limit_bytes": 5000000
+   }
+  },
+  "fig4_bbrv3_1_cubic_1_8bdp": {
+   "200": {
+    "jain": 0.8954719116652747,
+    "bbr_share": 32.9171422564771,
+    "bfifo_limit_bytes": 10000000
+   },
+   "201": {
+    "jain": 0.9011391761577513,
+    "bbr_share": 33.4390143195757,
+    "bfifo_limit_bytes": 10000000
+   },
+   "202": {
+    "jain": 0.8933086193870753,
+    "bbr_share": 32.720391058817164,
+    "bfifo_limit_bytes": 10000000
+   }
+  }
+ }
+}

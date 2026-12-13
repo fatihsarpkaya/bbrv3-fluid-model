@@ -1,0 +1,110 @@
+{
+ "scenario": "Linux BBRv3 alone, FABRIC trials 300-302 of Figure 2 (kernel BBR traces); 100 Mb/s, 100-ms base RTT, drop-tail buffer of 0.5-8 BDP, 1 or 10 flows (Section VI)",
+ "window_s": [
+  2,
+  60
+ ],
+ "metrics": {
+  "exits": "ProbeBW-UP exits by cause: loss (excessive loss), cautious (stop at the learned upper inflight bound), plateau (bandwidth plateau), probertt (interrupted by ProbeRTT)",
+  "loss_or_cautious_share": "share of the completed (not ProbeRTT-interrupted) UP phases that ended by loss or the cautious stop",
+  "bound_change_median": "median relative change of a flow's upper inflight bound between its consecutive loss-ended probes",
+  "bound_change_n": "number of such pairs"
+ },
+ "scenarios": {
+  "10f_0.5bdp": {
+   "exits": {
+    "cautious": 245,
+    "loss": 273,
+    "probertt": 18
+   },
+   "loss_or_cautious_share": 1.0,
+   "bound_change_median": 0.1017,
+   "bound_change_n": 243
+  },
+  "10f_1bdp": {
+   "exits": {
+    "cautious": 242,
+    "loss": 252,
+    "plateau": 2,
+    "probertt": 17
+   },
+   "loss_or_cautious_share": 0.996,
+   "bound_change_median": 0.0601,
+   "bound_change_n": 222
+  },
+  "10f_2bdp": {
+   "exits": {
+    "plateau": 330
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  },
+  "10f_4bdp": {
+   "exits": {
+    "plateau": 328,
+    "probertt": 2
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  },
+  "10f_8bdp": {
+   "exits": {
+    "plateau": 329,
+    "probertt": 1
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  },
+  "1f_0.5bdp": {
+   "exits": {
+    "cautious": 37,
+    "loss": 33,
+    "probertt": 3
+   },
+   "loss_or_cautious_share": 1.0,
+   "bound_change_median": 0.0008,
+   "bound_change_n": 30
+  },
+  "1f_1bdp": {
+   "exits": {
+    "cautious": 5,
+    "loss": 10,
+    "plateau": 32,
+    "probertt": 2
+   },
+   "loss_or_cautious_share": 0.3191,
+   "bound_change_median": 0.0018,
+   "bound_change_n": 7
+  },
+  "1f_2bdp": {
+   "exits": {
+    "plateau": 40,
+    "probertt": 3
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  },
+  "1f_4bdp": {
+   "exits": {
+    "plateau": 39,
+    "probertt": 2
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  },
+  "1f_8bdp": {
+   "exits": {
+    "plateau": 41,
+    "probertt": 2
+   },
+   "loss_or_cautious_share": 0.0,
+   "bound_change_median": null,
+   "bound_change_n": 0
+  }
+ }
+}

@@ -1,0 +1,11 @@
+name: fig3_bbrv3_5_cubic_1
+send_duration: 120
+truncate_front: 0
+step: 0.01
+senders: 6
+cc_combination: [BBR3, BBR3, BBR3, BBR3, BBR3, CUBIC]
+link_capacity: 100
+link_latency: 49.9
+source_latency_range: [0.1, 0.1]
+switch_buffer: 2
+qdisc: Drop-tail

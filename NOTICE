@@ -1,0 +1,12 @@
+BBRv3 fluid model
+Copyright 2026 Fatih Berkay Sarpkaya (NYU Tandon School of Engineering)
+
+This repository contains a derivative of the BBRv1/BBRv2 fluid-model simulator
+released with "Model-Based Insights on the Performance, Fairness, and Stability
+of BBR" (S. Scherrer, M. Legner, A. Perrig, S. Schmid, ACM IMC 2022; code by
+Simon Scherrer and James Dermelj, Copyright 2023 ETH Zurich, Apache License 2.0,
+https://github.com/simonschdev/imc22-bbr-fluid-model). The network and queue
+equations, the delivery-rate and bandwidth estimators and the BBRv2 controller
+are theirs; the BBRv3 controller, the CUBIC model with loss recovery, the
+experiment notebook, the data and the analysis scripts are the additions of
+this repository (Apache License 2.0).

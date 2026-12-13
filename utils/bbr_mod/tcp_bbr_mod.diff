@@ -1,0 +1,309 @@
+--- google/bbr 6e321d1c986a88e21dcbb46005668cd874de01da: net/ipv4/tcp_bbr.c
++++ tcp_bbr_mod.c
+@@ -60,6 +60,8 @@
+ #include <linux/btf.h>
+ #include <linux/btf_ids.h>
+ #include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/timekeeping.h>
+ #include <net/tcp.h>
+ #include <linux/inet_diag.h>
+ #include <linux/inet.h>
+@@ -395,6 +397,104 @@
+ 	return min(bbr_max_bw(sk), bbr->bw_lo);
+ }
+ 
++/* Temporary experiment instrumentation: no additional per-socket state.
++ * Level 0: off. Level 1: transitions/exits. Level 2: also UP rounds and
++ * plateau diagnostics. Output goes to tracefs, not the console/dmesg.
++ */
++static unsigned int bbr_diag_level;
++module_param_named(bbr_diag_level, bbr_diag_level, uint, 0644);
++MODULE_PARM_DESC(bbr_diag_level, "BBR experiment trace: 0=off 1=exits 2=rounds");
++static unsigned short bbr_diag_dport;
++module_param_named(bbr_diag_dport, bbr_diag_dport, ushort, 0644);
++MODULE_PARM_DESC(bbr_diag_dport, "BBR trace destination port; 0=all ports");
++
++/* BW values below retain Linux's exact packets/us << BW_SCALE units.
++ * NULL rs/ctx means absent, NOT a measured zero. next_* = -1 means no
++ * transition specified. decision_inflight = ~0U means not supplied.
++ * A NULL reason selects LOSS/ECN from the ORIGINAL congestion sample.
++ */
++static void bbr_diag(struct sock *sk, unsigned int level, const char *event,
++		     const char *reason, const char *site,
++		     const struct rate_sample *rs, const struct bbr_context *ctx,
++		     int next_mode, int next_phase, u32 decision_inflight)
++{
++	const struct tcp_sock *tp = tcp_sk(sk);
++	const struct bbr *bbr = inet_csk_ca(sk);
++	u32 loss_cut = 0, ecn_cut = 0;
++	bool loss_hit = false, ecn_hit = false;
++	u16 dport;
++
++	if (READ_ONCE(bbr_diag_level) < level)
++		return;
++	dport = READ_ONCE(bbr_diag_dport);
++	if (dport && ntohs(inet_sk(sk)->inet_dport) != dport)
++		return;
++	/* Match the existing integer tests, including strict > and rounding. */
++	if (rs && rs->lost > 0 && rs->tx_in_flight) {
++		loss_cut = (u64)rs->tx_in_flight * bbr_param(sk, loss_thresh) >>
++			   BBR_SCALE;
++		loss_hit = (u32)rs->lost > loss_cut;
++	}
++	if (rs && rs->delivered_ce > 0 && rs->delivered > 0 &&
++	    bbr->ecn_eligible && !!bbr_param(sk, ecn_thresh)) {
++		ecn_cut = (u64)rs->delivered * bbr_param(sk, ecn_thresh) >>
++			  BBR_SCALE;
++		ecn_hit = (u32)rs->delivered_ce > ecn_cut;
++	}
++	if (!reason)
++		reason = loss_hit ? "LOSS" : ecn_hit ? "ECN" : "UNKNOWN";
++
++	trace_printk("bbrdiag v=1 ev=%s reason=%s site=%s "
++		     "mono_ns=%llu real_ns=%llu tcp_us=%llu cycle_us=%llu "
++		     "sk=%p family=%u sport=%u dport=%u mode=%u phase=%u "
++		     "to_mode=%d to_phase=%d "
++		     "ctx=%u sample_bw=%u bw=%u max_bw=%u bw_lo=%u "
++		     "full_bw=%u full_cnt=%u full_now=%u "
++		     "cwnd=%u flight=%u decision_flight=%u ih=%u il=%u "
++		     "cwnd_limited=%u prev_hi=%u bps=%u ack_phase=%u "
++		     "round=%u next_round=%u delivered=%u min_rtt_us=%u mss=%u "
++		     "pacing_Bps=%llu rs=%u lost=%d txif=%u "
++		     "rs_delivered=%d ce=%d interval_us=%ld app=%u "
++		     "loss_cut=%u loss_hit=%u ecn_cut=%u ecn_hit=%u ecn_ok=%u\n",
++		     event, reason, site,
++		     (unsigned long long)ktime_get_ns(),
++		     (unsigned long long)ktime_get_real_ns(),
++		     (unsigned long long)tp->tcp_mstamp,
++		     (unsigned long long)bbr->cycle_mstamp,
++		     sk, (u32)sk->sk_family, (u32)inet_sk(sk)->inet_num,
++		     (u32)ntohs(inet_sk(sk)->inet_dport),
++		     (u32)bbr->mode, (u32)bbr->cycle_idx, next_mode, next_phase,
++		     (u32)!!ctx, ctx ? ctx->sample_bw : 0,
++		     bbr_bw(sk), bbr_max_bw(sk), bbr->bw_lo,
++		     bbr->full_bw, (u32)bbr->full_bw_cnt, (u32)bbr->full_bw_now,
++		     tcp_snd_cwnd(tp), tcp_packets_in_flight(tp), decision_inflight,
++		     bbr->inflight_hi, bbr->inflight_lo,
++		     (u32)tp->is_cwnd_limited, (u32)bbr->prev_probe_too_high,
++		     (u32)bbr->bw_probe_samples, (u32)bbr->ack_phase,
++		     (u32)bbr->round_start, bbr->next_rtt_delivered, tp->delivered,
++		     bbr->min_rtt_us, tp->mss_cache,
++		     (unsigned long long)READ_ONCE(sk->sk_pacing_rate),
++		     (u32)!!rs, rs ? rs->lost : 0, rs ? rs->tx_in_flight : 0,
++		     rs ? rs->delivered : 0, rs ? rs->delivered_ce : 0,
++		     rs ? rs->interval_us : 0L, (u32)(rs && rs->is_app_limited),
++		     loss_cut, (u32)loss_hit, ecn_cut, (u32)ecn_hit,
++		     (u32)bbr->ecn_eligible);
++}
++
++/* Call only at a site that actually invokes handle_inflight_too_high().
++ * The skb-loss caller must call this BEFORE rewriting rs.tx_in_flight.
++ */
++static void bbr_diag_congestion(struct sock *sk, const struct rate_sample *rs,
++				const struct bbr_context *ctx, const char *site)
++{
++	const struct bbr *bbr = inet_csk_ca(sk);
++	bool up = bbr->mode == BBR_PROBE_BW &&
++		  bbr->cycle_idx == BBR_BW_PROBE_UP;
++
++	bbr_diag(sk, 1, up ? "UP_EXIT" : "HI_SIGNAL", NULL, site, rs, ctx,
++		 up ? BBR_PROBE_BW : -1, up ? BBR_BW_PROBE_DOWN : -1, ~0U);
++}
++
+ /* Return maximum extra acked in past k-2k round trips,
+  * where k = bbr_extra_acked_win_rtts.
+  */
+@@ -909,6 +1009,11 @@
+ 
+ 	if (bbr_param(sk, probe_rtt_mode_ms) > 0 && probe_rtt_expired &&
+ 	    !bbr->idle_restart && bbr->mode != BBR_PROBE_RTT) {
++		if (bbr->mode == BBR_PROBE_BW && bbr->cycle_idx == BBR_BW_PROBE_UP)
++			bbr_diag(sk, 1, "UP_EXIT", "PROBE_RTT", "MIN_RTT", rs, NULL,
++				 BBR_PROBE_RTT, -1, ~0U);
++		bbr_diag(sk, 1, "MODE", "PROBE_RTT", "MIN_RTT", rs, NULL,
++			 BBR_PROBE_RTT, -1, ~0U);
+ 		bbr->mode = BBR_PROBE_RTT;  /* dip, drain queue */
+ 		bbr_save_cwnd(sk);  /* note cwnd so we can restore it */
+ 		bbr->probe_rtt_done_stamp = 0;
+@@ -1548,6 +1653,8 @@
+ {
+ 	struct bbr *bbr = inet_csk_ca(sk);
+ 
++	bbr_diag(sk, 1, "PHASE", "SET_IDX", "CYCLE", NULL, NULL,
++		 bbr->mode, cycle_idx, ~0U);
+ 	bbr->cycle_idx = cycle_idx;
+ 	/* New phase, so need to update cwnd and pacing rate. */
+ 	bbr->try_fast_path = 0;
+@@ -1586,6 +1693,8 @@
+ 	bbr->full_bw = ctx->sample_bw;
+ 	bbr_set_cycle_idx(sk, BBR_BW_PROBE_UP);
+ 	bbr_raise_inflight_hi_slope(sk);
++	bbr_diag(sk, 1, "UP_ENTER", "REFILL_DONE", "CYCLE", NULL, ctx,
++		 -1, -1, ~0U);
+ }
+ 
+ /* Start a new PROBE_BW probing cycle of some wall clock length. Pick a wall
+@@ -1685,8 +1794,10 @@
+ 		}
+ 	}
+ 	if (bbr_is_inflight_too_high(sk, rs)) {
+-		if (bbr->bw_probe_samples)  /*  sample is from bw probing? */
++		if (bbr->bw_probe_samples) { /* sample is from bw probing? */
++			bbr_diag_congestion(sk, rs, ctx, "ACK");
+ 			bbr_handle_inflight_too_high(sk, rs);
++		}
+ 	} else {
+ 		/* Loss/ECN rate is declared safe. Adjust upper bound upward. */
+ 
+@@ -1821,16 +1932,26 @@
+ 	case BBR_BW_PROBE_UP:
+ 		if (bbr->prev_probe_too_high &&
+ 		    inflight >= bbr->inflight_hi) {
++			bbr_diag(sk, 1, "UP_EXIT", "RISKY", "CYCLE", rs, ctx,
++				 BBR_PROBE_BW, BBR_BW_PROBE_DOWN, inflight);
+ 			bbr->stopped_risky_probe = 1;
+ 			is_bw_probe_done = true;
+ 		} else {
+ 			if (tp->is_cwnd_limited &&
+ 			    tcp_snd_cwnd(tp) >= bbr->inflight_hi) {
+ 				/* inflight_hi is limiting bw growth */
++				/* Observe once per round, or whenever evidence is
++				 * discarded. Do not log every ACK of a bound flow.
++				 */
++				if (bbr->round_start || bbr->full_bw_cnt || bbr->full_bw_now)
++					bbr_diag(sk, 2, "HI_RESET", "HI_LIMIT", "CYCLE",
++						 rs, ctx, -1, -1, inflight);
+ 				bbr_reset_full_bw(sk);
+ 				bbr->full_bw = ctx->sample_bw;
+ 			} else if (bbr->full_bw_now) {
+ 				/* Plateau in estimated bw. Pipe looks full. */
++				bbr_diag(sk, 1, "UP_EXIT", "PLATEAU", "CYCLE", rs, ctx,
++					 BBR_PROBE_BW, BBR_BW_PROBE_DOWN, inflight);
+ 				is_bw_probe_done = true;
+ 			}
+ 		}
+@@ -1868,6 +1989,8 @@
+ 
+ 	bbr_reset_lower_bounds(sk);
+ 	if (bbr_full_bw_reached(sk)) {
++		bbr_diag(sk, 1, "MODE", "PROBE_RTT_DONE", "MIN_RTT", NULL, NULL,
++			 BBR_PROBE_BW, BBR_BW_PROBE_DOWN, ~0U);
+ 		bbr->mode = BBR_PROBE_BW;
+ 		/* Raising inflight after PROBE_RTT may cause loss, so reset
+ 		 * the PROBE_BW clock and schedule the next bandwidth probe for
+@@ -1879,6 +2002,8 @@
+ 		 */
+ 		bbr_start_bw_probe_cruise(sk);
+ 	} else {
++		bbr_diag(sk, 1, "MODE", "PROBE_RTT_DONE", "MIN_RTT", NULL, NULL,
++			 BBR_STARTUP, -1, ~0U);
+ 		bbr->mode = BBR_STARTUP;
+ 	}
+ }
+@@ -1935,6 +2060,9 @@
+ 	full_cnt = bbr_param(sk, full_bw_cnt);
+ 	bw_thresh = (u64)bbr->full_bw * thresh >> BBR_SCALE;
+ 	if (ctx->sample_bw >= bw_thresh) {
++		if (bbr->mode == BBR_PROBE_BW && bbr->cycle_idx == BBR_BW_PROBE_UP)
++			bbr_diag(sk, 2, "GROWTH_RESET", "BW_GROWTH", "FULL_BW", rs, ctx,
++				 -1, -1, ~0U);
+ 		bbr_reset_full_bw(sk);
+ 		bbr->full_bw = ctx->sample_bw;
+ 		return;
+@@ -1944,6 +2072,9 @@
+ 	++bbr->full_bw_cnt;
+ 	bbr->full_bw_now = bbr->full_bw_cnt >= full_cnt;
+ 	bbr->full_bw_reached |= bbr->full_bw_now;
++	if (bbr->mode == BBR_PROBE_BW && bbr->cycle_idx == BBR_BW_PROBE_UP)
++		bbr_diag(sk, 2, "FULL_BW_COUNT", "NO_GROWTH", "FULL_BW", rs, ctx,
++			 -1, -1, ~0U);
+ }
+ 
+ /* If pipe is probably full, drain the queue and then enter steady-state. */
+@@ -1953,6 +2084,8 @@
+ 	struct bbr *bbr = inet_csk_ca(sk);
+ 
+ 	if (bbr->mode == BBR_STARTUP && bbr_full_bw_reached(sk)) {
++		bbr_diag(sk, 1, "MODE", "STARTUP_DONE", "DRAIN", rs, ctx,
++			 BBR_DRAIN, -1, ~0U);
+ 		bbr->mode = BBR_DRAIN;	/* drain queue we created */
+ 		/* Set ssthresh to export purely for monitoring, to signal
+ 		 * completion of initial STARTUP by setting to a non-
+@@ -1965,6 +2098,8 @@
+ 	if (bbr->mode == BBR_DRAIN &&
+ 	    bbr_packets_in_net_at_edt(sk, tcp_packets_in_flight(tcp_sk(sk))) <=
+ 	    bbr_inflight(sk, bbr_max_bw(sk), BBR_UNIT)) {
++		bbr_diag(sk, 1, "MODE", "DRAIN_DONE", "DRAIN", rs, ctx,
++			 BBR_PROBE_BW, BBR_BW_PROBE_DOWN, ~0U);
+ 		bbr->mode = BBR_PROBE_BW;
+ 		bbr_start_bw_probe_down(sk);
+ 	}
+@@ -2068,6 +2203,10 @@
+ 	bbr_bound_cwnd_for_inflight_model(sk);
+ 
+ out:
++	if (bbr->round_start && bbr->mode == BBR_PROBE_BW &&
++	    bbr->cycle_idx == BBR_BW_PROBE_UP)
++		bbr_diag(sk, 2, "UP_ROUND", "ROUND_END_UPDATE", "ACK", rs, &ctx,
++			 -1, -1, ~0U);
+ 	bbr_advance_latest_delivery_signals(sk, rs, &ctx);
+ 	bbr->prev_ca_state = inet_csk(sk)->icsk_ca_state;
+ 	bbr->loss_in_cycle |= rs->lost > 0;
+@@ -2154,6 +2293,7 @@
+ 
+ 	if (bbr_can_use_ecn(sk))
+ 		tp->ecn_flags |= TCP_ECN_ECT_PERMANENT;
++	bbr_diag(sk, 1, "INIT", "SOCKET", "INIT", NULL, NULL, -1, -1, ~0U);
+ }
+ 
+ /* BBR marks the current round trip as a loss round. */
+@@ -2194,6 +2334,7 @@
+ 	rs.lost = tp->lost - scb->tx.lost;
+ 	rs.is_app_limited = scb->tx.is_app_limited;
+ 	if (bbr_is_inflight_too_high(sk, &rs)) {
++		bbr_diag_congestion(sk, &rs, NULL, "SKB");
+ 		rs.tx_in_flight = bbr_inflight_hi_from_lost_skb(sk, &rs, skb);
+ 		bbr_handle_inflight_too_high(sk, &rs);
+ 	}
+@@ -2216,8 +2357,10 @@
+ 	rs.lost = 1;	/* TLP probe repaired loss of a single segment */
+ 	rs.tx_in_flight = bbr->inflight_latest + rs.lost;
+ 	rs.is_app_limited = tp->tlp_orig_data_app_limited;
+-	if (bbr_is_inflight_too_high(sk, &rs))
++	if (bbr_is_inflight_too_high(sk, &rs)) {
++		bbr_diag_congestion(sk, &rs, NULL, "TLP");
+ 		bbr_handle_inflight_too_high(sk, &rs);
++	}
+ }
+ 
+ /* Revert short-term model if current loss recovery event was spurious. */
+@@ -2225,6 +2368,9 @@
+ {
+ 	struct bbr *bbr = inet_csk_ca(sk);
+ 
++	if (bbr->mode == BBR_PROBE_BW && bbr->cycle_idx == BBR_BW_PROBE_UP)
++		bbr_diag(sk, 2, "FULL_BW_RESET", "UNDO", "UNDO", NULL, NULL,
++			 -1, -1, ~0U);
+ 	bbr_reset_full_bw(sk); /* spurious slow-down; reset full bw detector */
+ 	bbr->loss_in_round = 0;
+ 
+@@ -2324,6 +2470,9 @@
+ 		 * repathed this flow, so re-learn the min network RTT on the
+ 		 * new path:
+ 		 */
++		if (bbr->mode == BBR_PROBE_BW && bbr->cycle_idx == BBR_BW_PROBE_UP)
++			bbr_diag(sk, 2, "FULL_BW_RESET", "RTO", "SET_STATE", NULL, NULL,
++				 -1, -1, ~0U);
+ 		bbr_reset_full_bw(sk);
+ 		if (!bbr_is_probing_bandwidth(sk) && bbr->inflight_lo == ~0U) {
+ 			/* bbr_adapt_lower_bounds() needs cwnd before
+@@ -2341,7 +2490,7 @@
+ 
+ static struct tcp_congestion_ops tcp_bbr_cong_ops __read_mostly = {
+ 	.flags		= TCP_CONG_NON_RESTRICTED | TCP_CONG_WANTS_CE_EVENTS,
+-	.name		= "bbr",
++	.name		= "bbr_mod",
+ 	.owner		= THIS_MODULE,
+ 	.init		= bbr_init,
+ 	.cong_control	= bbr_main,

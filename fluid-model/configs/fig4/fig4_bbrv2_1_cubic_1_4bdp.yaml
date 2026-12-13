@@ -1,0 +1,11 @@
+name: fig4_bbrv2_1_cubic_1_4bdp
+send_duration: 120
+truncate_front: 0
+step: 0.01
+senders: 2
+cc_combination: [BBR2, CUBIC]
+link_capacity: 100
+link_latency: 49.9
+source_latency_range: [0.1, 0.1]
+switch_buffer: 8
+qdisc: Drop-tail
